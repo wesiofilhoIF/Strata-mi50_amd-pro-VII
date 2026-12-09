@@ -1,3 +1,24 @@
+# Strata MI50 / Radeon Pro VII — fork experimental
+
+Fork comunitário de [Niko1221/Strata](https://github.com/Niko1221/Strata), dedicado a melhorar a compatibilidade e investigar otimizações para GPUs AMD Vega 20 **gfx906**, incluindo Instinct MI50 e Radeon Pro VII.
+
+> **Estado do projeto:** em desenvolvimento. A GPU ainda não chegou e não houve teste físico neste fork. Compilação, funcionamento, desempenho e estabilidade na placa permanecem **não verificados**.
+
+## Objetivos deste fork
+
+- Investigar e adaptar o backend HIP/ROCm para gfx906, preservando o comportamento upstream.
+- Avaliar patches da comunidade e otimizações Wave64 de forma rastreável, com opções experimentais e testes de correção antes de recomendar seu uso.
+- Preparar diagnóstico, compilação e testes para quando a GPU estiver disponível.
+- Comparar soluções ROCm da comunidade com o ambiente real, sem substituir pacotes ou drivers automaticamente.
+
+O trabalho inicial usa como referência a release upstream **v0.2.29** (`3f72fa282604d2405e00a73c928c5076bc0c0df0`). Alterações experimentais preparadas localmente **ainda não estão publicadas nesta branch `main`**. Não há lançamento próprio nem instruções de instalação validadas para a MI50 neste fork.
+
+## Sobre downloads e documentação abaixo
+
+O conteúdo original do Strata é preservado abaixo como referência e crédito aos autores. Os links de download, instalação, modelos e suporte apontam ao **projeto upstream**: seus binários e instruções não devem ser interpretados como builds gfx906 validados por este fork. Consulte [o repositório upstream](https://github.com/Niko1221/Strata) e a [licença MIT](LICENSE).
+
+---
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="app/host/public/brand/strata-lockup-dark.svg">
