@@ -66,6 +66,8 @@ Accept a flag as effective only when the engine log or argv proves it was receiv
 
 Hermes is the sole integrator. Coding agents may write code, tests, and docs inside their assigned worktree. They must not publish commits, rebase or merge the integration branch, change machine configuration, install packages, touch secrets, or edit files outside their assigned scope.
 
+Codex reviews use `gpt-6.2-astra` as the reviewer model, configured through `review_model` in Codex config. Run reviews read-only with `codex review --base <branch>` or `codex review --commit <SHA>`; do not let the reviewer edit code.
+
 Use Git worktrees created by Hermes so every agent sees the same base SHA. Rotate author and reviewer roles between agents across tasks: the model that writes one change reviews the next. A change is integrated only after review of the exact SHA that gets merged. If a fix is added after review, review it again.
 
 Keep one concern per commit so `git bisect` and revert stay usable. Experimental families stay off by default and are ablated one group at a time. Do not add published percentages from different PRs, models, or machines.
