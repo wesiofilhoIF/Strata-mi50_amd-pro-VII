@@ -19,9 +19,11 @@
 // Switches: STRATA_FS_SLOTS (per layer and card), STRATA_FS_BUDGET (copies per card per finished window, default 32),
 // STRATA_FS_ADMIT (misses within the last 4 windows before an expert is copied, default 1), STRATA_FS_DEPTH,
 // STRATA_FS_VERIFY=1 (test mode: every slot is read back and compared with its source the first time it is used).
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -53,6 +55,7 @@ struct ForesightSwap {
     std::vector<uint8_t> miss_cnt;           ///< STRATA_FS_ADMIT > 1: recent misses per (layer, expert)
     std::vector<uint64_t> miss_at;
     std::vector<int> layer_card, layer_dev;
+    std::vector<int> card_slots;             ///< allocatable slots per card (STRATA_FS_SLOTS "3,2"); `slots` is the stride
     std::vector<void*> card_stream;          ///< cudaStream_t per card
     std::vector<void*> card_mem;             ///< the slots' allocation per card
     std::vector<int> card_dev;
@@ -69,8 +72,10 @@ struct ForesightSwap {
     static constexpr int32_t kDropped = -2;  ///< Slot::expert: dropped by `hold`, reusable under the same depth rule
 
     /// Allocates the slots on each card and starts the filler.  `card_of_layer[l]` indexes `devices` (CUDA ids).
+    /// `slots_per_card` (empty = `slots_per_layer` on every card) caps each card's own count; `slots` stays the array stride.
+    /// Each card's allocation is clamped against free VRAM so at least vram_guard::kLowMib stays free.
     bool init(int slots_per_layer, int64_t layers, int64_t experts, const std::vector<int>& card_of_layer,
-              const std::vector<int>& devices, std::string& err);
+              const std::vector<int>& devices, std::string& err, const std::vector<int>& slots_per_card = {});
     ~ForesightSwap();
 
     /// The pool, for a routed expert that is not in the cache: true and its device address when a landed slot holds it.
@@ -100,6 +105,41 @@ private:
     std::thread filler_;
     void fill_loop();
 };
+
+/// Pure host helper: parse STRATA_FS_SLOTS (scalar "2" or per-card comma list "2,8") into per-card slot counts
+/// clamped to [0, max_slots]. Empty/unset/all-zero returns an empty vector (swap off). When fewer entries than
+/// `n_cards` are given, the last parsed entry fills the remaining cards; extra entries are truncated.
+inline std::vector<int> parse_foresight_slots(const char* spec, size_t n_cards, int max_slots = 64) {
+    if (spec == nullptr || spec[0] == '\0' || n_cards == 0 || max_slots <= 0) return {};
+    std::vector<int> parsed;
+    const std::string s(spec);
+    size_t pos = 0;
+    for (;;) {
+        const size_t comma = s.find(',', pos);
+        const std::string tok = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        parsed.push_back(std::clamp(std::atoi(tok.c_str()), 0, max_slots));
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+    }
+    if (parsed.size() < n_cards) parsed.resize(n_cards, parsed.back());
+    else if (parsed.size() > n_cards) parsed.resize(n_cards);
+    int hi = 0;
+    for (int sc : parsed) hi = std::max(hi, sc);
+    if (hi <= 0) return {};
+    return parsed;
+}
+
+/// Pure host helper: clamp a card's late ForesightSwap allocation so at least `low_mib` MiB of free VRAM stays
+/// untouched (MIT, ported from milpster commit 564e1dbbead9ef0e7e43de1c29d2f17bf8c02669). Overflow-safe.
+inline int clamp_foresight_slots(int asked, uint64_t per_slot_bytes, uint64_t free_bytes, int64_t low_mib) noexcept {
+    if (asked <= 0) return 0;
+    if (per_slot_bytes == 0) return asked;
+    const uint64_t floor_bytes = low_mib > 0 ? (static_cast<uint64_t>(low_mib) << 20) : 0ULL;
+    if (free_bytes <= floor_bytes) return 0;
+    const uint64_t budget = free_bytes - floor_bytes;
+    const uint64_t fit = budget / per_slot_bytes;
+    return static_cast<int>(std::min<uint64_t>(static_cast<uint64_t>(asked), fit));
+}
 
 ForesightSwap* foresight_swap_from_env(int64_t layers, int64_t experts, const std::vector<int>& card_of_layer,
                                        const std::vector<int>& devices);

@@ -5,6 +5,7 @@
 #include "strata/core/conversation_memory.hpp"
 #include "strata/core/foresight_swap.hpp"
 #include "strata/core/on_device.hpp"
+#include "strata/core/vram_guard.hpp"
 #include "strata/core/page_cache_drop.hpp"
 #include "strata/core/ple_residency.hpp"
 #include "strata/core/resident_ram_copy.hpp"
@@ -7141,7 +7142,7 @@ const uint8_t* ArenaExpertSource::blob_at(int64_t layer, int64_t expert) const {
 namespace strata::core {
 
 bool ForesightSwap::init(int slots_per_layer, int64_t layers, int64_t experts, const std::vector<int>& card_of_layer,
-                         const std::vector<int>& devices, std::string& err) {
+                         const std::vector<int>& devices, std::string& err, const std::vector<int>& slots_per_card) {
     slots = slots_per_layer;
     n_layers = layers;
     n_expert = experts;
@@ -7153,17 +7154,46 @@ bool ForesightSwap::init(int slots_per_layer, int64_t layers, int64_t experts, c
     layer_card = card_of_layer;
     layer_dev.resize((size_t) layers);
     card_dev = devices;
+    card_slots = slots_per_card;
+    if (card_slots.size() < devices.size())
+        card_slots.resize(devices.size(), card_slots.empty() ? slots : card_slots.back());
+    else if (card_slots.size() > devices.size()) card_slots.resize(devices.size());
     card_stream.assign(devices.size(), nullptr);
     card_mem.assign(devices.size(), nullptr);
     card_round.assign(devices.size(), ~0ull);
     card_used.assign(devices.size(), 0);
     const auto& lay = strata::kernels::cpu::expert_layout();
+    int cards_alloc = 0;   // cards whose slot allocation survived the per-card VRAM clamp
     for (size_t c = 0; c < devices.size(); ++c) {
-        uint64_t bytes = 0;
+        uint64_t per_slot = 0;   // one slot on each of this card's layers, in bytes
         for (int64_t l = 0; l < layers; ++l)
-            if (card_of_layer[(size_t) l] == (int) c) bytes += (uint64_t) slots * (uint64_t) lay.blob_bytes(l);
-        if (bytes == 0) continue;
+            if (card_of_layer[(size_t) l] == (int) c) per_slot += (uint64_t) lay.blob_bytes(l);
+        if (per_slot == 0) continue;
+        const int asked = card_slots[c];
+        if (asked <= 0) continue;
         const OnDevice on(devices[c]);
+        // Late-VRAM clamp (MIT, ported from milpster commit 564e1dbbead9ef0e7e43de1c29d2f17bf8c02669):
+        // cudaMalloc below lands after the expert cache fill and outside every --vram-reserve-mib calculation,
+        // so clamp this card's slots to what fits while leaving at least vram_guard::kLowMib free.
+        size_t free_b = 0, total_b = 0;
+        if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess) {
+            const int granted = clamp_foresight_slots(asked, per_slot, (uint64_t) free_b, vram_guard::kLowMib);
+            if (granted < asked) {
+                card_slots[c] = granted;
+                const uint64_t granted_b = (uint64_t) granted * per_slot;
+                std::fprintf(stderr, "strata serve: foresight swap: card%zu asked %d slots (%llu MiB) with %lld MiB "
+                                     "free -> granted %d slots (%llu MiB), leaving %lld MiB\n",
+                             c, asked, (unsigned long long) ((uint64_t) asked * per_slot >> 20),
+                             (long long) (free_b >> 20), granted,
+                             (unsigned long long) (granted_b >> 20),
+                             (long long) ((free_b > granted_b ? (free_b - granted_b) : 0) >> 20));
+            }
+        } else {
+            cudaGetLastError();   // no figure to clamp against: keep asked slots, malloc below fails on its own
+        }
+        const uint64_t bytes = (uint64_t) card_slots[c] * per_slot;
+        if (bytes == 0) continue;   // clamped to zero: no cudaMalloc on this card
+        ++cards_alloc;
         cudaStream_t s = nullptr;
         if (cudaMalloc(&card_mem[c], bytes) != cudaSuccess ||
             cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking) != cudaSuccess) {
@@ -7178,7 +7208,7 @@ bool ForesightSwap::init(int slots_per_layer, int64_t layers, int64_t experts, c
             if (card_of_layer[(size_t) l] != (int) c) continue;
             layer_dev[(size_t) l] = devices[c];
             const uint64_t bb = (uint64_t) lay.blob_bytes(l);
-            for (int s2 = 0; s2 < slots; ++s2) {
+            for (int s2 = 0; s2 < card_slots[c]; ++s2) {
                 Slot& sl = slot[(size_t) (l * slots + s2)];
                 sl.dptr = (unsigned long long) ((uint8_t*) card_mem[c] + off);
                 sl.bytes = bb;
@@ -7192,6 +7222,10 @@ bool ForesightSwap::init(int slots_per_layer, int64_t layers, int64_t experts, c
                 off += bb;
             }
         }
+    }
+    if (cards_alloc == 0) {
+        err = "every card's slots clamped to zero against the free-VRAM low line";
+        return false;
     }
     filler_ = std::thread([this] { fill_loop(); });
     return true;
@@ -7324,12 +7358,15 @@ void ForesightSwap::request_locked(ExpertSource* src, int64_t layer, int32_t exp
     const int c = layer_card[(size_t) layer];
     if (card_round[(size_t) c] != now) { card_round[(size_t) c] = now; card_used[(size_t) c] = 0; }
     if (card_used[(size_t) c] >= budget) { ++over_budget; return; }
-    if (src == nullptr || !src->pinned(layer, expert)) return;   // async copies need the pinned arena
+    // pinned AND not transient: async copies need the pinned arena, and a transient source copies its own bytes.
+    if (src == nullptr || !src->pinned(layer, expert) || src->transient(layer, expert)) return;
     const uint8_t* b = src->blob(layer, expert);
     if (b == nullptr) return;
+    const int sl_max = card_slots.empty() ? slots : card_slots[(size_t) c];
+    if (sl_max <= 0) return;
     int best = -1;
     uint64_t best_ref = ~0ull;
-    for (int s = 0; s < slots; ++s) {   // an empty slot, else the one used longest ago that no window can still read
+    for (int s = 0; s < sl_max; ++s) {   // an empty slot, else the one used longest ago that no window can still read
         Slot& sl = slot[(size_t) (layer * slots + s)];
         if (sl.loading) {   // copied in but never asked for since: landed long ago -> an ordinary candidate
             if (sl.last_ref + (uint64_t) depth > now || !sl.issued.load(std::memory_order_acquire)) continue;
@@ -7377,9 +7414,13 @@ std::string ForesightSwap::report() const {
 
 ForesightSwap* foresight_swap_from_env(int64_t layers, int64_t experts, const std::vector<int>& card_of_layer,
                                        const std::vector<int>& devices) {
+    // STRATA_FS_SLOTS: scalar ("2") applies to every card; comma list ("3,2") is per card in card order.
     const char* v = std::getenv("STRATA_FS_SLOTS");
-    const int slots = v ? std::atoi(v) : 0;
-    if (slots <= 0) return nullptr;
+    const std::vector<int> slots_per_card = parse_foresight_slots(v, devices.size(), 64);
+    if (slots_per_card.empty()) return nullptr;
+    int all_slots = 0;
+    for (int sc : slots_per_card) all_slots = std::max(all_slots, sc);
+    if (all_slots <= 0) return nullptr;
     const char* dp = std::getenv("STRATA_VERIFY_DEVICE_PLAN");
     const char* dh = std::getenv("STRATA_VERIFY_DEVICE_HITS");
     if ((dp && std::atoi(dp) != 0) || (dh && std::atoi(dh) != 0)) {
@@ -7394,14 +7435,22 @@ ForesightSwap* foresight_swap_from_env(int64_t layers, int64_t experts, const st
     f->depth = env_int("STRATA_FS_DEPTH", 4, 2);
     f->verify = env_int("STRATA_FS_VERIFY", 0, 0) != 0;
     std::string err;
-    if (!f->init(std::min(slots, 64), layers, experts, card_of_layer, devices, err)) {
+    if (!f->init(all_slots, layers, experts, card_of_layer, devices, err, slots_per_card)) {
         std::fprintf(stderr, "strata serve: foresight swap: %s - swap space off\n", err.c_str());
         delete f;
         return nullptr;
     }
-    std::fprintf(stderr, "strata serve: foresight swap: %d slots per layer on %zu card(s), up to %d copies per card and "
+    std::string slots_note = std::to_string(f->slots) + " slots per layer";
+    if (!f->card_slots.empty() &&
+        std::any_of(f->card_slots.begin(), f->card_slots.end(), [&](int sc) { return sc != f->slots; })) {
+        slots_note = "slots per layer per card:";
+        for (size_t c = 0; c < f->card_slots.size(); ++c)
+            slots_note += " card" + std::to_string(c) + ":" + std::to_string(f->card_slots[c]) + ",";
+        slots_note.pop_back();
+    }
+    std::fprintf(stderr, "strata serve: foresight swap: %s on %zu card(s), up to %d copies per card and "
                          "window, admit after %d miss(es), reuse after %d windows\n",
-                 f->slots, devices.size(), f->budget, f->admit, f->depth);
+                 slots_note.c_str(), devices.size(), f->budget, f->admit, f->depth);
     return f;
 }
 

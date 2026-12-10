@@ -353,6 +353,14 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
     set_tests_properties(core_vram_guard_test PROPERTIES TIMEOUT 60)
   endif()
 
+  # ForesightSwap late-VRAM clamp and per-card STRATA_FS_SLOTS parsing (MIT port from milpster): pure host, no GPU
+  if(STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/core/foresight_budget_test.cpp")
+    add_executable(foresight_budget_test tests/core/foresight_budget_test.cpp)
+    target_include_directories(foresight_budget_test PRIVATE include)
+    add_test(NAME foresight_budget_test COMMAND foresight_budget_test)
+    set_tests_properties(foresight_budget_test PROPERTIES TIMEOUT 60)
+  endif()
+
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/core/file_expert_source_test.cpp")
     enable_testing()
     add_executable(file_expert_source_test tests/core/file_expert_source_test.cpp)
