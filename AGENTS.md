@@ -1,5 +1,7 @@
 # AGENTS.md
 
+> **Status (2026-12-09 — Discontinued):** Work on this fork has stopped because the author changed his mind about the AMD Instinct MI50 / Radeon Pro VII (`gfx906`) GPU. Published branches remain as-is for reference only; do not assume active bring-up, automation, or upcoming hardware testing.
+
 This repository is an experimental Linux fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) for AMD **Instinct MI50** and **Radeon Pro VII** (`gfx906`, Vega 20). It is not an upstream installation guide and not a stable release.
 
 Read [README.md](README.md) first for scope and current status.

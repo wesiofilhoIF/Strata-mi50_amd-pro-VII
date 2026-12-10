@@ -1,14 +1,20 @@
 # Strata MI50 / Radeon Pro VII
 
+> **Status (2026-12-09 — Discontinued):** Work on this fork has stopped because the author changed his mind about the AMD Instinct MI50 / Radeon Pro VII (`gfx906`) GPU. The repository and its experimental branches are published as-is for reference only, with no hardware validation planned.
+
 An experimental fork of [Strata](https://github.com/Niko1221/Strata) for investigating compatibility and inference optimizations on AMD **Instinct MI50** and **Radeon Pro VII** GPUs, both based on Vega 20 / `gfx906`.
 
 ## Current status
 
-- **Linux / CachyOS / Arch:** target platform.
+- **Project status:** discontinued as of 2026-12-09 — the author changed his mind about getting/using the MI50 / Radeon Pro VII GPU.
+- **Linux / CachyOS / Arch:** target platform used for offline compile-only checks.
 - **Windows:** out of scope.
-- **MI50 / Pro VII:** not yet tested in this fork. The card has been purchased and will be verified when it arrives.
-- **Results:** no benchmark, validated final build, or proof of working inference has been published yet.
-- **`main` branch:** contains this README and the upstream code; local experimental changes have not been published yet.
+- **MI50 / Pro VII:** never tested on physical hardware in this fork, and no hardware test is planned.
+- **Results:** no benchmark or proof of working inference on `gfx906` hardware has been published.
+- **Published branches (as-is, unverified on physical GPU):**
+  - `gfx906/mi50-bringup` (`f1d7e20c4`) — v0.2.29 base (`3f72fa282`) with HIP compat configure/compile/link fixes, rocBLAS FP16 fallback, opt-in `STRATA_MMVQ_WAVE_R`, inventory script, and bring-up runbook. Compiled and linked offline for `gfx906` under ROCm 10.2.0.
+  - `gfx906/w64-optin` (`497407e85`) — PR `#8897` Wave64 optimizations ported behind 14 default-off flags on top of `gfx906/mi50-bringup`. Compiled and linked offline for `gfx906`.
+  - `gfx906/milpster-vram-dflash2` (`c021e5c10`) — partial WIP checkpoint on top of `gfx906/mi50-bringup` (DFlash2 HIP stream defaults, opt-in `STRATA_VRAM_GUARD`, and ForesightSwap late-VRAM clamp / per-card `STRATA_FS_SLOTS`; host CPU unit tests passed, full HIP engine build not run on this branch).
 
 Nothing in this repository should be read as a ready-to-install release or a guarantee of performance.
 
@@ -107,14 +113,15 @@ A faster microkernel does not imply a faster end-to-end result. A change will on
 
 ## Status of changes
 
-Locally prepared changes include:
+Changes published across the experimental branches above include:
 
-- a CMake configuration fix for `STRATA_HIP_GFX906=ON` builds;
-- mapping of missing HIP symbols and an FP16 rocBLAS fallback path;
-- the `STRATA_MMVQ_WAVE_R` option for multirow Wave64 MMVQ operations;
+- a CMake configuration fix and compile/link fixes for `STRATA_HIP_GFX906=ON` builds (`gfx906/mi50-bringup`);
+- mapping of missing HIP symbols and an opt-in FP16 rocBLAS fallback path (`gfx906/mi50-bringup`);
+- the `STRATA_MMVQ_WAVE_R` option for multirow Wave64 MMVQ operations and PR `#8897` Wave64 optimizations behind default-off flags (`gfx906/w64-optin`);
+- a partial WIP checkpoint for DFlash2 HIP defaults, opt-in `STRATA_VRAM_GUARD`, and ForesightSwap late-VRAM clamping (`gfx906/milpster-vram-dflash2`);
 - a read-only inventory script for PCI, ROCm, and GPU diagnostics.
 
-These changes still need to be published on a branch and validated on the card. They are not a stable release.
+These branches were pushed as-is when work stopped because the author changed his mind about the MI50 / Radeon Pro VII GPU. None of them have been validated on physical `gfx906` hardware, and this is not a stable release.
 
 ## Credits
 
