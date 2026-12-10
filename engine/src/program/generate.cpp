@@ -42,6 +42,7 @@
 #include "strata/core/watchdog_limits.hpp"
 #include "strata/core/adapt_coverage_rules.hpp"
 #include "strata/core/low_vram_rules.hpp"
+#include "strata/core/vram_guard.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/batch_telemetry.hpp"
 #include "strata/core/dma_batch.hpp"
@@ -2046,12 +2047,8 @@ static int64_t gpu_pause_now() {
 /// The same counter when the engine last went idle (READY, then the end of every request): the next request's begin reports a pause that
 /// happened in between.  Only the request loop's thread touches it.
 static strata::core::GpuPauseIdle g_gpu_pause_idle;
-constexpr int64_t kVramSafeMib =
-#ifdef _WIN32
-    1024;   // WDDM pages instead of failing (docs/DETAILS.md, the sysmem fallback): the line #2065 fell below
-#else
-    512;
-#endif
+/// Shared low-VRAM line with the opt-in per-GPU VRAM guard (vram_guard::kLowMib) so the warning and guard cannot drift.
+constexpr int64_t kVramSafeMib = strata::core::vram_guard::kLowMib;
 
 /// Round 0216 (STRIX-NEXT): true on an integrated GPU (a Strix Halo) whose expert complement is page-locked in RAM.  There the free figure the
 /// serve checks read counts that pinned memory about twice (the figure is the driver's hipMemGetInfo, src/core/device.cu only lowers it by the DXGI
@@ -10224,6 +10221,18 @@ int main(int argc, char** argv) {
             o.expert_cache = (int) fit;
         }
     }
+    // Opt-in per-GPU VRAM guard (STRATA_VRAM_GUARD=1, off by default): seed primary card's boot reserve floor
+    // and register the parked-KV VRAM reclaim donor (conversation_park_vram_release_all; runs outside guard locks).
+    {
+        int vram_guard_dev = -1;
+        if (cudaGetDevice(&vram_guard_dev) == cudaSuccess && vram_guard_dev >= 0)
+            strata::core::vram_guard::set_base_mib(vram_guard_dev, o.vram_reserve_mib);
+        strata::core::vram_guard::set_reclaim([](int device, int64_t want_mib) -> int64_t {
+            (void) device;
+            (void) want_mib;
+            return (int64_t) (strata::core::conversation_park_vram_release_all() >> 20);
+        });
+    }
     // plan v0.3 P6: a native pack's blobs differ per layer, so the same VRAM holds more experts than slots of
     // the largest blob would. The shared cache below sizes slots in profile order.
     // #369: that list does not match --expert-cache-per-layer. A range is layer * quota + n, so a size cut for
@@ -10742,6 +10751,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: layer split, CUDA%d: %.2f GiB free of %.2f, room for experts %.2f GiB\n",
                          st.dev, (double) fb / 1073741824.0, (double) tb / 1073741824.0, (double) room / 1073741824.0);
         }
+        strata::core::vram_guard::set_base_mib(st.dev,
+            o.vram_reserve_later_mib >= 0 ? o.vram_reserve_later_mib : o.vram_reserve_mib);
         std::vector<int64_t> sized;
         int64_t used = 0;
         for (const auto& pr : st.profile) {

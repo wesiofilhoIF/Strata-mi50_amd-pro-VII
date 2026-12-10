@@ -77512,6 +77512,108 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_VRAM_GUARD",
+   "backends": [
+    "cuda-hip",
+    "metal"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/core/vram_guard.cpp",
+     "line": 33,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": "0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "",
+   "first_date": "2026-12-09",
+   "since": "",
+   "last_commit": "",
+   "last_date": "2026-12-09",
+   "status": "opt-in",
+   "owner": "core",
+   "note": "Opt-in per-GPU VRAM reserve guard (1=on, default off). When a card dips below vram_guard::kLowMib (512 MiB Linux / 1024 MiB Windows) at capture/draft-wait/conversation-copy sites, steps that card reserve floor upward by STRATA_VRAM_GUARD_STEP_MIB and triggers parked-KV VRAM reclaim. Ported from milpster (MIT).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_VRAM_GUARD_MAX_MIB",
+   "backends": [
+    "cuda-hip",
+    "metal"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/core/vram_guard.cpp",
+     "line": 36,
+     "backend": "cuda-hip",
+     "fn": "env_mib"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "4096",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "",
+   "first_date": "2026-12-09",
+   "since": "",
+   "last_commit": "",
+   "last_date": "2026-12-09",
+   "status": "opt-in",
+   "owner": "core",
+   "note": "Maximum total MiB growth above a card boot reserve floor for STRATA_VRAM_GUARD=1 (default 4096; final step clamped to cap). Ported from milpster (MIT).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_VRAM_GUARD_STEP_MIB",
+   "backends": [
+    "cuda-hip",
+    "metal"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/core/vram_guard.cpp",
+     "line": 35,
+     "backend": "cuda-hip",
+     "fn": "env_mib"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "64",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "",
+   "first_date": "2026-12-09",
+   "since": "",
+   "last_commit": "",
+   "last_date": "2026-12-09",
+   "status": "opt-in",
+   "owner": "core",
+   "note": "Per-step reserve floor increment in MiB for STRATA_VRAM_GUARD=1 (default 64). Ported from milpster (MIT).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_W4A8_CFG",
    "backends": [
     "cuda-hip"
